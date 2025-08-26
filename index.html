@@ -1,0 +1,601 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
+<title>ゴルフ上達ツール r1</title>
+<style>
+  :root{
+    --bg:#0b1324; --card:#121a2e; --muted:#7f8ba7; --text:#e8eefc; --accent:#4cc9f0; --accent2:#ffd166; --good:#5ad47a; --bad:#ff6b6b;
+  }
+  html,body{margin:0;padding:0;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,"Apple Color Emoji","Segoe UI Emoji";}
+  header{position:sticky;top:0;z-index:20;background:linear-gradient(180deg,rgba(11,19,36,.95),rgba(11,19,36,.75));backdrop-filter:blur(6px);}
+  .wrap{max-width:980px;margin:0 auto;padding:8px 14px 24px;}
+  h1{font-size:clamp(20px,3.4vw,28px);margin:10px 0 8px;}
+  .sub{font-size:12px;color:var(--muted);}
+  nav{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0 12px;}
+  nav button{border:0;background:var(--card);color:var(--text);padding:10px 12px;border-radius:12px;cursor:pointer;box-shadow:0 1px 0 rgba(255,255,255,.05) inset,0 6px 18px rgba(0,0,0,.25);}
+  nav button.active{outline:2px solid var(--accent);}
+  .grid{display:grid;gap:12px;}
+  @media(min-width:740px){.grid-cols-2{grid-template-columns:1fr 1fr;}}
+  section.card{background:var(--card);border-radius:16px;padding:12px 12px 16px;box-shadow:0 10px 30px rgba(0,0,0,.35);}  
+  h2{font-size:clamp(16px,2.6vw,22px);margin:4px 0 8px}
+  label{font-size:13px;color:#b8c2df;display:block;margin:4px 0 6px}
+  input[type="number"], select, input[type="text"], input[type="range"]{width:100%;padding:10px;border-radius:12px;border:1px solid #24304f;background:#0c1530;color:var(--text);}
+  .row{display:flex;gap:8px;align-items:center}
+  .row > *{flex:1}
+  .btn{display:inline-flex;align-items:center;gap:8px;border:0;background:#142040;padding:10px 12px;border-radius:12px;color:var(--text);cursor:pointer}
+  .btn.primary{background:linear-gradient(135deg,#2a6ef6,#2dc8ff)}
+  .btn.success{background:#145b2c}
+  .btn.warn{background:#6b3f14}
+  .btn.ghost{background:transparent;outline:1px solid #2a3a66}
+  .muted{color:var(--muted);font-size:12px}
+  .kpi{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:10px 0}
+  .kpi div{background:#0c1530;border:1px solid #1f2c52;border-radius:12px;padding:8px;text-align:center}
+  .kpi .v{font-weight:700;font-size:18px}
+  canvas{width:100%;height:240px;background:#0b1328;border-radius:12px;border:1px solid #24304f}
+  .pill{font-size:11px;background:#0d1c42;border:1px solid #223159;color:#b9c6e8;padding:4px 8px;border-radius:999px;}
+  .tools{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+  .hidden{display:none !important}
+  .danger{color:#ff8c8c}
+  .ok{color:#8cffbd}
+  .table{width:100%;border-collapse:collapse;background:#0d1733;border-radius:12px;overflow:hidden}
+  .table th,.table td{border-bottom:1px solid #1f2c52;padding:8px;font-size:13px}
+  .table th{color:#bcd0ff;text-align:left;background:#0c1530}
+  .right{text-align:right}
+  .footer{margin-top:18px;display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}
+  @media print{ header,nav,.footer,.tools,button{display:none !important} body{background:white;color:black} section.card{box-shadow:none;border:1px solid #ccc} }
+</style>
+</head>
+<body>
+  <header>
+    <div class="wrap">
+      <h1>ゴルフ上達ツール <span class="pill">r1</span></h1>
+      <div class="sub">スマホ対応・データは端末内（LocalStorage）に保存／CSV・JSONエクスポート可</div>
+      <nav id="tabs"></nav>
+    </div>
+  </header>
+  <main class="wrap">
+    <!-- コンテナ -->
+    <div id="views"></div>
+  </main>
+
+<script>
+/***** 状態管理 *****/
+const state = {
+  unit: 'yd', // 'yd' or 'm'
+  volume: 0.5,
+  vibrate: true,
+  bag: [ // 初期クラブ飛距離（キャリー・ヤード）: 目安値。後で編集可
+    {name:'Driver', carry:230}, {name:'3W', carry:215}, {name:'5W', carry:200},
+    {name:'4H', carry:190}, {name:'5I', carry:180}, {name:'6I', carry:170}, {name:'7I', carry:160}, {name:'8I', carry:150}, {name:'9I', carry:140},
+    {name:'PW', carry:125}, {name:'50°', carry:110}, {name:'54°', carry:95}, {name:'58°', carry:80}
+  ],
+  sessions: [], // {date, club, shots:[{carry, lateral}], note}
+  putts: [], // {date, dist_m, make:true/false}
+};
+
+const STORAGE_KEY = 'golf_up_tool_r1';
+function save(){ localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); }
+function load(){ try{ const s = JSON.parse(localStorage.getItem(STORAGE_KEY)||'{}'); if(s && typeof s==='object'){ Object.assign(state, s); } }catch(e){} }
+load();
+
+/***** ユーティリティ *****/
+const $ = (sel, el=document) => el.querySelector(sel);
+const $$ = (sel, el=document) => Array.from(el.querySelectorAll(sel));
+const fmt = (n, unit=state.unit) => {
+  if(isNaN(n)||!isFinite(n)) return '-';
+  return unit==='yd'? `${n.toFixed(1)}yd` : `${(n*0.9144).toFixed(1)}m`;
+}
+const toYd = (val) => state.unit==='yd'? Number(val): Number(val)/0.9144; // 入力はUI単位
+const fromYd = (val) => state.unit==='yd'? val: val*0.9144; // 表示用
+const avg = arr => arr.length? arr.reduce((a,b)=>a+b,0)/arr.length : 0;
+const stdev = arr => {
+  if(arr.length<2) return 0; const m = avg(arr); return Math.sqrt(arr.reduce((s,x)=>s+(x-m)**2,0)/(arr.length-1));
+}
+const todayStr = () => new Date().toISOString().slice(0,10);
+function download(filename, text){ const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([text],{type:'text/plain'})); a.download=filename; a.click(); URL.revokeObjectURL(a.href); }
+function copyText(text){ navigator.clipboard?.writeText(text); }
+
+/***** タブ & ビュー *****/
+const TABS = [
+  {id:'tempo', label:'テンポ'},
+  {id:'track', label:'練習記録'},
+  {id:'gapping', label:'ギャップ&セッティング'},
+  {id:'caddie', label:'風・高低差補正/簡易キャディ'},
+  {id:'putt', label:'パッティング'},
+  {id:'data', label:'データ入出力'},
+  {id:'settings', label:'設定'}
+];
+
+function renderTabs(active='tempo'){
+  const nav = $('#tabs'); nav.innerHTML='';
+  TABS.forEach(t=>{
+    const b=document.createElement('button'); b.textContent=t.label; b.className=(t.id===active?'active ':'')+'tabbtn';
+    b.onclick=()=>{ $$('.tabbtn').forEach(x=>x.classList.remove('active')); b.classList.add('active'); renderView(t.id); }
+    nav.appendChild(b);
+  });
+}
+
+function renderView(id){
+  const v = $('#views');
+  if(id==='tempo') v.innerHTML = viewTempo();
+  if(id==='track') v.innerHTML = viewTrack();
+  if(id==='gapping') v.innerHTML = viewGapping();
+  if(id==='caddie') v.innerHTML = viewCaddie();
+  if(id==='putt') v.innerHTML = viewPutt();
+  if(id==='data') v.innerHTML = viewData();
+  if(id==='settings') v.innerHTML = viewSettings();
+  attachHandlers(id);
+}
+
+/***** テンポメトロノーム *****/
+let tempoCtx=null, tempoOsc=null, tempoTimer=null;
+function beep(freq=880, dur=0.06){
+  try{
+    if(!tempoCtx) tempoCtx = new (window.AudioContext||window.webkitAudioContext)();
+    tempoOsc = tempoCtx.createOscillator(); const gain = tempoCtx.createGain();
+    tempoOsc.frequency.value = freq; gain.gain.value = state.volume; tempoOsc.connect(gain).connect(tempoCtx.destination);
+    tempoOsc.start(); setTimeout(()=>{ try{tempoOsc.stop();}catch(e){} }, dur*1000);
+  }catch(e){}
+}
+function viewTempo(){
+  return `
+  <section class="card">
+    <h2>スイング・テンポメトロノーム</h2>
+    <div class="grid grid-cols-2">
+      <div>
+        <label>テンポ（BPM）<span class="muted">推奨の目安: 36〜60</span>
+          <input id="bpm" type="range" min="30" max="90" value="48" />
+        </label>
+        <div class="row"><input id="bpmNum" type="number" min="30" max="90" value="48"></div>
+        <label>バックスイング:ダウンスイング比
+          <div class="row">
+            <select id="ratio">
+              <option value="3:1" selected>3 : 1（一般的）</option>
+              <option value="2:1">2 : 1（速め）</option>
+              <option value="4:1">4 : 1（ゆったり）</option>
+            </select>
+            <select id="beats">
+              <option value="4" selected>4拍（1:トップ/2:切返し/3:インパクト/4:フォロー）</option>
+              <option value="3">3拍（1:トップ/2:切返し/3:インパクト）</option>
+            </select>
+          </div>
+        </label>
+        <div class="tools">
+          <button class="btn primary" id="startTempo">スタート</button>
+          <button class="btn ghost" id="stopTempo">ストップ</button>
+          <span class="muted">* バイブONなら拍ごとに振動</span>
+        </div>
+      </div>
+      <div>
+        <div class="kpi">
+          <div><div class="muted">1拍の長さ</div><div class="v" id="beatLen">-</div></div>
+          <div><div class="muted">合計周期</div><div class="v" id="cycleLen">-</div></div>
+          <div><div class="muted">比率</div><div class="v" id="ratioTxt">3:1</div></div>
+        </div>
+        <div class="muted">使い方：<br>1拍目でテイクバック開始、<br>比率に合わせてトップ→切返し、最後の拍でインパクトを合わせます。</div>
+      </div>
+    </div>
+  </section>`;
+}
+function attachTempo(){
+  const bpm = $('#bpm'), bpmNum=$('#bpmNum'), ratio=$('#ratio'), beats=$('#beats');
+  const sync=()=>{ bpmNum.value=bpm.value; $('#beatLen').textContent=(60/Number(bpm.value)).toFixed(2)+'秒';
+    $('#cycleLen').textContent = (Number(beats.value)*(60/Number(bpm.value))).toFixed(2)+'秒';
+    $('#ratioTxt').textContent=ratio.value; };
+  bpm.oninput=sync; bpmNum.oninput=()=>{ bpm.value=bpmNum.value; sync(); };
+  ratio.onchange=sync; beats.onchange=sync; sync();
+  $('#startTempo').onclick=()=>{
+    clearInterval(tempoTimer); let beat=0; const R = ratio.value.split(':').map(Number); const totalBeats = Number(beats.value);
+    const accBeats = [0]; // 拍子の中での強拍（トップ/切返し/インパクト）目安
+    tempoTimer=setInterval(()=>{
+      const b = beat%totalBeats; const isStrong = b===0; beep(isStrong?1100:800, isStrong?0.075:0.05);
+      if(state.vibrate && navigator.vibrate) navigator.vibrate(isStrong?50:20);
+      beat++;
+    }, 60_000/Number(bpm.value));
+  };
+  $('#stopTempo').onclick=()=>{ clearInterval(tempoTimer); };
+}
+
+/***** 練習記録 & 散布図 *****/
+let dispersionCanvas, dispCtx;
+function viewTrack(){
+  const clubOpts = state.bag.map(b=>`<option value="${b.name}">${b.name}</option>`).join('');
+  return `
+  <section class="card">
+    <h2>練習記録（キャリー & 左右ブレ）</h2>
+    <div class="grid grid-cols-2">
+      <div>
+        <label>日付<input id="sesDate" type="date" value="${todayStr()}"/></label>
+        <label>クラブ<select id="sesClub">${clubOpts}</select></label>
+        <div class="row">
+          <label>ターゲット距離（${state.unit}）<input id="targetDist" type="number" min="0" value="150"></label>
+          <label>入力補助
+            <select id="lateralQuick">
+              <option value="0">左右ブレ（入力方式）</option>
+              <option value="-10">左10</option><option value="-5">左5</option>
+              <option value="0">真っ直ぐ</option>
+              <option value="5">右5</option><option value="10">右10</option>
+            </select>
+          </label>
+        </div>
+        <div id="shots"></div>
+        <div class="tools">
+          <button class="btn" id="addShot">+ 追加</button>
+          <button class="btn ghost" id="resetShots">リセット</button>
+        </div>
+        <div class="kpi">
+          <div><div class="muted">平均キャリー</div><div class="v" id="avgCarry">-</div></div>
+          <div><div class="muted">左右ブレSD</div><div class="v" id="sdLat">-</div></div>
+          <div><div class="muted">記録数</div><div class="v" id="cntShots">0</div></div>
+        </div>
+        <div class="footer">
+          <button class="btn" id="saveSession">保存</button>
+          <button class="btn" id="exportCSV">CSV出力</button>
+          <button class="btn" id="copySession">コピー</button>
+          <button class="btn" id="printView">印刷</button>
+        </div>
+      </div>
+      <div>
+        <canvas id="dispersion"></canvas>
+        <div class="muted">※ 散布図：縦=キャリー差（+はオーバー）、横=左右ブレ（+は右）。単位：${state.unit}</div>
+      </div>
+    </div>
+  </section>`;
+}
+function attachTrack(){
+  const shotsDiv = $('#shots'); const targetDist = $('#targetDist'); const lateralQuick=$('#lateralQuick');
+  function addRow(carry='', lateral=''){
+    const row = document.createElement('div'); row.className='row';
+    row.innerHTML=`<input type="number" class="carry" placeholder="キャリー(${state.unit})" value="${carry}">`+
+                   `<input type="number" class="lateral" placeholder="左右(${state.unit})" value="${lateral}">`+
+                   `<button class="btn warn del">削除</button>`;
+    row.querySelector('.del').onclick=()=>{ row.remove(); drawDisp(); calcKPIs(); };
+    shotsDiv.appendChild(row);
+  }
+  $('#addShot').onclick=()=>{ addRow('', lateralQuick.value||''); };
+  $('#resetShots').onclick=()=>{ shotsDiv.innerHTML=''; drawDisp(); calcKPIs(); };
+  lateralQuick.onchange=()=>{ /* no-op */ };
+  // 初期3行
+  for(let i=0;i<3;i++) addRow();
+
+  function getShots(){
+    const carries = $$('.carry', shotsDiv).map(i=>toYd(Number(i.value)||0)).filter(x=>x>0);
+    const laterals= $$('.lateral',shotsDiv).map(i=>toYd(Number(i.value)||0)).filter((_,idx)=>!isNaN(idx));
+    // laterals length may differ; keep paired values only
+    const shots=[]; const rows=[...$$('.carry',shotsDiv)].map((c,idx)=>({c, l:$$('.lateral',shotsDiv)[idx]}));
+    rows.forEach(r=>{ const c=toYd(Number(r.c.value)||0); const l=toYd(Number(r.l?.value)||0); if(c>0||l!==0){ shots.push({carry:c, lateral:l}); } });
+    return shots;
+  }
+  function calcKPIs(){
+    const shots=getShots(); $('#cntShots').textContent=shots.length;
+    const carries = shots.map(s=>s.carry);
+    const mean = avg(carries); const sdL = stdev(shots.map(s=>s.lateral));
+    $('#avgCarry').textContent = fmt(mean);
+    $('#sdLat').textContent = fmt(sdL);
+  }
+
+  // 散布図
+  dispersionCanvas = $('#dispersion'); dispCtx = dispersionCanvas.getContext('2d');
+  function drawDisp(){
+    const W = dispersionCanvas.width = dispersionCanvas.clientWidth * devicePixelRatio;
+    const H = dispersionCanvas.height= 240 * devicePixelRatio;
+    const ctx = dispCtx; ctx.clearRect(0,0,W,H);
+    // axes
+    ctx.strokeStyle = '#2a3a66'; ctx.lineWidth=1; ctx.beginPath(); ctx.moveTo(10, H/2); ctx.lineTo(W-10, H/2); ctx.moveTo(W/2, 10); ctx.lineTo(W/2, H-10); ctx.stroke();
+    // target line (0 carry diff)
+    ctx.setLineDash([6,6]); ctx.strokeStyle='#39508e'; ctx.beginPath(); ctx.moveTo(10, H*0.15); ctx.lineTo(W-10, H*0.15); ctx.stroke(); ctx.setLineDash([]);
+    // plot shots
+    const shots = getShots();
+    const tgt = toYd(Number(targetDist.value)||0);
+    const carries = shots.map(s=>s.carry);
+    const diffs = shots.map(s=> s.carry - tgt);
+    const laterals = shots.map(s=>s.lateral);
+    const maxAbsLat = Math.max(10, ...laterals.map(Math.abs));
+    const maxAbsDiff= Math.max(10, ...diffs.map(d=>Math.abs(d)));
+    function xScale(l){ return W/2 + (l/maxAbsLat)*(W/2-20); }
+    function yScale(d){ return H*0.15 - (d/maxAbsDiff)*(H*0.15-10); }
+    shots.forEach((s,i)=>{
+      const x = xScale(s.lateral); const y = yScale(s.carry - tgt);
+      const over = (s.carry - tgt) > 0; ctx.fillStyle = over? 'rgba(90,212,122,.9)':'rgba(255,107,107,.9)';
+      ctx.beginPath(); ctx.arc(x,y, 5*devicePixelRatio, 0, Math.PI*2); ctx.fill();
+    });
+    // legend
+    ctx.fillStyle='#b9c6e8'; ctx.font=`${12*devicePixelRatio}px system-ui`; ctx.fillText(`左右(${state.unit})`, 12*devicePixelRatio, H/2-6*devicePixelRatio);
+    ctx.save(); ctx.translate(W-10*devicePixelRatio, 12*devicePixelRatio); ctx.rotate(-Math.PI/2); ctx.fillText(`キャリー差(${state.unit})`,0,0); ctx.restore();
+  }
+  shotsDiv.addEventListener('input', ()=>{ drawDisp(); calcKPIs(); });
+  targetDist.addEventListener('input', drawDisp);
+
+  // 保存/CSV/コピー/印刷
+  $('#saveSession').onclick=()=>{
+    const rec = {date: $('#sesDate').value||todayStr(), club: $('#sesClub').value, target: toYd(Number($('#targetDist').value)||0), shots: getShots(), note:''};
+    state.sessions.push(rec); save(); alert('保存しました');
+  };
+  $('#exportCSV').onclick=()=>{
+    const lines=['date,club,target_'+state.unit, 'carry_'+state.unit, 'lateral_'+state.unit];
+    const ses = {date: $('#sesDate').value||todayStr(), club: $('#sesClub').value, target: Number($('#targetDist').value)||0, shots: getShots()};
+    const arr = ses.shots.map(s=> `${ses.date},${ses.club},${ses.target},${fromYd(s.carry).toFixed(1)},${fromYd(s.lateral).toFixed(1)}`);
+    download(`session_${ses.date}_${ses.club}.csv`, ['date,club,target('+state.unit+'),carry('+state.unit+'),lateral('+state.unit+')',...arr].join('\n'));
+  };
+  $('#copySession').onclick=()=>{
+    const ses = {date: $('#sesDate').value||todayStr(), club: $('#sesClub').value, target: Number($('#targetDist').value)||0, shots: getShots()};
+    const txt = `【練習記録】\n日付: ${ses.date}\nクラブ: ${ses.club}\nターゲット: ${ses.target}${state.unit}\n本数: ${ses.shots.length}\n平均キャリー: ${fmt(avg(ses.shots.map(s=>s.carry)))}\n左右SD: ${fmt(stdev(ses.shots.map(s=>s.lateral)))}\n`;
+    copyText(txt); alert('クリップボードにコピーしました');
+  };
+  $('#printView').onclick=()=>window.print();
+
+  // 初回描画
+  drawDisp(); calcKPIs();
+}
+
+/***** ギャッピング & セッティング *****/
+function viewGapping(){
+  const rows = state.bag.map((b,i)=>`<tr>
+    <td>${b.name}</td>
+    <td><input type="number" class="bagCarry" data-idx="${i}" value="${fromYd(b.carry).toFixed(1)}"></td>
+    <td class="right gap" data-idx="${i}">-</td>
+  </tr>`).join('');
+  return `
+  <section class="card">
+    <h2>クラブセッティング & 距離ギャップ</h2>
+    <table class="table">
+      <thead><tr><th>クラブ</th><th>キャリー（${state.unit}）</th><th class="right">前クラブとの差（${state.unit}）</th></tr></thead>
+      <tbody id="bagBody">${rows}</tbody>
+    </table>
+    <div class="tools">
+      <button class="btn" id="recalcGap">再計算</button>
+      <button class="btn" id="sortBag">距離順に並べ替え</button>
+      <button class="btn primary" id="saveBag">保存</button>
+    </div>
+    <div class="muted">目安：7〜15${state.unit} のギャップが揃っているか確認。狭すぎ/広すぎは色で警告。</div>
+  </section>`;
+}
+function attachGapping(){
+  const body = $('#bagBody');
+  function recalc(){
+    const vals = [...$$('.bagCarry', body)].map(inp=>({idx:Number(inp.dataset.idx), val: toYd(Number(inp.value)||0)}));
+    vals.forEach(v=> state.bag[v.idx].carry = v.val);
+    // gaps
+    const tds = $$('.gap', body);
+    for(let i=0;i<tds.length;i++){
+      if(i===0){ tds[i].textContent='-'; tds[i].style.color=''; continue; }
+      const g = fromYd(state.bag[i-1].carry - state.bag[i].carry);
+      tds[i].textContent = g.toFixed(1);
+      tds[i].style.color = (g<7||g>20)? 'var(--accent2)': 'var(--text)';
+    }
+  }
+  $('#recalcGap').onclick=recalc; body.addEventListener('input', recalc);
+  $('#sortBag').onclick=()=>{
+    state.bag.sort((a,b)=>b.carry-a.carry); save(); renderView('gapping');
+  };
+  $('#saveBag').onclick=()=>{ save(); alert('セッティングを保存しました'); };
+  recalc();
+}
+
+/***** 風・高低差補正 & 簡易キャディ *****/
+function viewCaddie(){
+  const lieOpts = ['フェアウェイ','ラフ','ディボット','左足上がり','左足下がり','つま先上がり','つま先下がり','バンカー(フェアウェイ)','濡れた芝'].map(x=>`<option>${x}</option>`).join('');
+  return `
+  <section class="card">
+    <h2>風・高低差補正 / 簡易キャディ</h2>
+    <div class="grid grid-cols-2">
+      <div>
+        <label>残り距離（${state.unit}）<input id="leftDist" type="number" value="150"></label>
+        <div class="row">
+          <label>風速（m/s）<input id="wind" type="number" value="0"></label>
+          <label>風向
+            <select id="windDir">
+              <option value="head">アゲンスト</option>
+              <option value="tail">フォロー</option>
+              <option value="crossL">左から</option>
+              <option value="crossR">右から</option>
+            </select>
+          </label>
+        </div>
+        <div class="row">
+          <label>高低差（m）<input id="elev" type="number" value="0"></label>
+          <label>気温（℃）<input id="temp" type="number" value="20"></label>
+        </div>
+        <label>ライ状況<select id="lie">${lieOpts}</select></label>
+        <div class="tools">
+          <button class="btn primary" id="calcClub">推奨クラブを計算</button>
+          <button class="btn ghost" id="copyCaddie">コピー</button>
+        </div>
+      </div>
+      <div>
+        <div class="kpi">
+          <div><div class="muted">有効距離</div><div class="v" id="effDist">-</div></div>
+          <div><div class="muted">推奨クラブ</div><div class="v" id="clubRec">-</div></div>
+          <div><div class="muted">代替案</div><div class="v" id="clubAlt">-</div></div>
+        </div>
+        <div class="muted">※ 補正は経験則ベースの簡易目安です。実測値（自分のキャリー）で随時調整してください。</div>
+      </div>
+    </div>
+  </section>`;
+}
+function attachCaddie(){
+  function compute(){
+    const left = toYd(Number($('#leftDist').value)||0);
+    const wind = Number($('#wind').value)||0; // m/s
+    const dir  = $('#windDir').value;
+    const elev = Number($('#elev').value)||0; // m
+    const temp = Number($('#temp').value)||20;
+    const lie  = $('#lie').value;
+
+    // 風補正（経験則）: アゲンスト +0.8yd/yd/ (m/s) per 100yd ≈ 0.8%/m/s、フォロー -0.5%/m/s、クロス 風成分の半分
+    const windPct = (d)=>{
+      const base = dir==='head'? 0.008 : dir==='tail'? -0.005 : 0.004; // crossは影響小さめ（左右ズレ考慮せず）
+      const coef = (dir==='crossL'||dir==='crossR')? 0.5:1;
+      return base * wind * coef; // 比例
+    };
+    // 高低差補正：+1m(打ち上げ) ≈ +1.1yd、-1m ≈ -1.1yd（おおまかな目安）
+    const elevAdjYd = elev * 1.1;
+    // 気温補正：基準20℃、10℃低下で+2%、10℃上昇で-2%
+    const tempPct = (20 - temp) * 0.002;
+    // ライ補正（%）
+    const liePctMap = {
+      'フェアウェイ':0, 'ラフ':0.03, 'ディボット':0.04,
+      '左足上がり':0.02, '左足下がり':0.02, 'つま先上がり':0.01, 'つま先下がり':0.01,
+      'バンカー(フェアウェイ)':0.05, '濡れた芝':0.03
+    };
+    const totalPct = windPct(left) + tempPct + (liePctMap[lie]||0);
+    const eff = left * (1 + totalPct) + elevAdjYd; // +で要求距離が増える方向
+    $('#effDist').textContent = fmt(eff);
+
+    // クラブ選択（キャリーがeff以上になる最小のクラブ）
+    const sorted = [...state.bag].sort((a,b)=>a.carry-b.carry);
+    let rec = sorted.find(c=> c.carry >= eff);
+    if(!rec) rec = sorted[sorted.length-1];
+    const idx = state.bag.findIndex(b=>b.name===rec.name);
+    const alt = (idx>0? state.bag[idx-1].name+'（強め）' : (state.bag[idx+1]? state.bag[idx+1].name+'（抑え目）':'-'));
+    $('#clubRec').textContent = rec.name;
+    $('#clubAlt').textContent = alt;
+
+    return {left,eff,rec:rec.name,alt,wind,dir,elev,temp,lie};
+  }
+  $('#calcClub').onclick=()=>{ const r=compute(); navigator.vibrate&&state.vibrate&&navigator.vibrate(40); };
+  $('#copyCaddie').onclick=()=>{ const r=compute(); const text=`【簡易キャディ】\n残り: ${fromYd(r.left).toFixed(1)}${state.unit}\n有効距離: ${fromYd(r.eff).toFixed(1)}${state.unit}\n推奨: ${r.rec} / 代替: ${r.alt}\n(風${r.wind}m/s ${r.dir}, 高低差${$('#elev').value}m, 気温${r.temp}℃, ライ:${r.lie})`;
+    copyText(text); alert('コピーしました'); };
+}
+
+/***** パッティング *****/
+let puttCanvas, puttCtx;
+function viewPutt(){
+  return `
+  <section class="card">
+    <h2>パッティング練習</h2>
+    <div class="grid grid-cols-2">
+      <div>
+        <div class="row">
+          <label>距離（m）<input id="puttDist" type="number" value="3.0" step="0.1"></label>
+          <label>ランダム最大（m）<input id="puttRandMax" type="number" value="10" step="0.1"></label>
+        </div>
+        <div class="tools">
+          <button class="btn" id="randPutt">ランダム距離</button>
+          <button class="btn success" id="makePutt">成功</button>
+          <button class="btn warn" id="missPutt">失敗</button>
+        </div>
+        <div class="kpi">
+          <div><div class="muted">直近10 成功率</div><div class="v" id="puttRate10">-</div></div>
+          <div><div class="muted">全体成功率</div><div class="v" id="puttRateAll">-</div></div>
+          <div><div class="muted">件数</div><div class="v" id="puttCount">0</div></div>
+        </div>
+      </div>
+      <div>
+        <canvas id="puttChart"></canvas>
+        <div class="muted">距離帯（m）ごとの成功率</div>
+      </div>
+    </div>
+  </section>`;
+}
+function attachPutt(){
+  puttCanvas = $('#puttChart'); puttCtx = puttCanvas.getContext('2d');
+  function draw(){
+    const W = puttCanvas.width = puttCanvas.clientWidth * devicePixelRatio;
+    const H = puttCanvas.height= 240 * devicePixelRatio; const ctx = puttCtx; ctx.clearRect(0,0,W,H);
+    // binning by 1m
+    const bins = new Map();
+    state.putts.forEach(p=>{ const k = Math.floor(p.dist_m); const b = bins.get(k)||{m:0,t:0}; b.t++; if(p.make) b.m++; bins.set(k,b); });
+    const ks = [...bins.keys()].sort((a,b)=>a-b);
+    const maxRate = 1;
+    const barW = ks.length? (W-40)/(ks.length): 0;
+    ctx.strokeStyle='#2a3a66'; ctx.strokeRect(30,10, W-60, H-40);
+    ks.forEach((k,i)=>{
+      const rate = bins.get(k).m / bins.get(k).t; const h = (H-40)*rate;
+      const x = 30 + i*barW + barW*0.1; const y = H-30 - h;
+      ctx.fillStyle='rgba(76,201,240,.85)'; ctx.fillRect(x,y, barW*0.8, h);
+      ctx.fillStyle='#b9c6e8'; ctx.font=`${12*devicePixelRatio}px system-ui`; ctx.fillText(`${k}m`, x, H-12*devicePixelRatio);
+    });
+  }
+  function updateKPIs(){
+    const n = state.putts.length; $('#puttCount').textContent=n;
+    const last10 = state.putts.slice(-10); const r10 = last10.length? (last10.filter(p=>p.make).length/last10.length*100).toFixed(0)+'%':'-';
+    const rall = n? (state.putts.filter(p=>p.make).length/n*100).toFixed(0)+'%':'-';
+    $('#puttRate10').textContent=r10; $('#puttRateAll').textContent=rall;
+  }
+  $('#randPutt').onclick=()=>{ const m = Math.random()*Number($('#puttRandMax').value); $('#puttDist').value=m.toFixed(1); };
+  $('#makePutt').onclick=()=>{ state.putts.push({date:todayStr(), dist_m:Number($('#puttDist').value)||0, make:true}); save(); updateKPIs(); draw(); };
+  $('#missPutt').onclick=()=>{ state.putts.push({date:todayStr(), dist_m:Number($('#puttDist').value)||0, make:false}); save(); updateKPIs(); draw(); };
+  updateKPIs(); draw();
+}
+
+/***** データ入出力 *****/
+function viewData(){
+  return `
+  <section class="card">
+    <h2>データ入出力</h2>
+    <div class="grid grid-cols-2">
+      <div>
+        <div class="tools">
+          <button class="btn" id="exportJSON">JSONエクスポート</button>
+          <button class="btn" id="exportAllCSV">全セッションCSV</button>
+          <button class="btn warn" id="clearAll">全データ削除</button>
+        </div>
+      </div>
+      <div>
+        <label>JSONインポート<input id="importFile" type="file" accept="application/json"></label>
+      </div>
+    </div>
+    <div class="muted">* 端末内保存（LocalStorage）。別端末へ移す際はJSONでエクスポート→インポートを使用。</div>
+  </section>`;
+}
+function attachData(){
+  $('#exportJSON').onclick=()=>{ download('golf_up_tool_r1.json', JSON.stringify(state,null,2)); };
+  $('#exportAllCSV').onclick=()=>{
+    const rows=['date,club,target('+state.unit+'),carry('+state.unit+'),lateral('+state.unit+')'];
+    state.sessions.forEach(s=>{
+      s.shots.forEach(sh=> rows.push(`${s.date},${s.club},${fromYd(s.target).toFixed(1)},${fromYd(sh.carry).toFixed(1)},${fromYd(sh.lateral).toFixed(1)}`));
+    });
+    download('sessions.csv', rows.join('\n'));
+  };
+  $('#clearAll').onclick=()=>{ if(confirm('本当に全削除しますか？')){ localStorage.removeItem(STORAGE_KEY); location.reload(); } };
+  $('#importFile').onchange=(e)=>{
+    const f = e.target.files?.[0]; if(!f) return; const r=new FileReader(); r.onload=()=>{
+      try{ const obj=JSON.parse(r.result); Object.assign(state,obj); save(); alert('インポート完了'); }catch(err){ alert('読み込みに失敗しました'); }
+    }; r.readAsText(f);
+  };
+}
+
+/***** 設定 *****/
+function viewSettings(){
+  return `
+  <section class="card">
+    <h2>設定</h2>
+    <div class="grid grid-cols-2">
+      <div>
+        <label>単位
+          <select id="unitSel">
+            <option value="yd" ${state.unit==='yd'?'selected':''}>ヤード</option>
+            <option value="m" ${state.unit==='m'?'selected':''}>メートル</option>
+          </select>
+        </label>
+        <label>音量
+          <input id="vol" type="range" min="0" max="1" step="0.01" value="${state.volume}">
+        </label>
+        <label class="row"><span>バイブレーション</span>
+          <select id="vib"><option value="on" ${state.vibrate?'selected':''}>ON</option><option value="off" ${!state.vibrate?'selected':''}>OFF</option></select>
+        </label>
+      </div>
+      <div>
+        <div class="muted">ヒント：<br>・まず「ギャップ&セッティング」でご自身の実測キャリーを入力すると、キャディ機能の精度が上がります。<br>・練習後は「練習記録」に数本でも良いので入力し、平均とブレを見える化しましょう。</div>
+      </div>
+    </div>
+  </section>`;
+}
+function attachSettings(){
+  $('#unitSel').onchange=(e)=>{ state.unit=e.target.value; save(); // 再描画
+    renderView('gapping'); };
+  $('#vol').oninput=(e)=>{ state.volume=Number(e.target.value); save(); };
+  $('#vib').onchange=(e)=>{ state.vibrate = e.target.value==='on'; save(); };
+}
+
+/***** 初期化 *****/
+function attachHandlers(id){
+  ({tempo:attachTempo, track:attachTrack, gapping:attachGapping, caddie:attachCaddie, putt:attachPutt, data:attachData, settings:attachSettings})[id]?.();
+}
+renderTabs('tempo'); renderView('tempo');
+</script>
+</body>
+</html>
